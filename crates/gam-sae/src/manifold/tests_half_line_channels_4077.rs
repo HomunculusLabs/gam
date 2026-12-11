@@ -5884,3 +5884,438 @@ fn warm_start_basin_guard_circle_transfer_4621() {
         }
     }
 }
+
+/// #4622 follow-up — the NARROW-ARC truth fixture: the weakly-data-supported
+/// null frontier the 12-10 transfer probe named as its honest gap ("a fixture
+/// whose null directions are neither penalty-flat nor data-restored — a circle
+/// fixture whose target is planted at a NARROW arc; there the restore and the
+/// withdraw compete"). The same two-circle scaffold as
+/// [`two_atom_circle_fixture_for_transfer`] with the row coordinates
+/// compressed onto an arc of half-width `arc` turns around per-atom centers.
+///
+/// The first-harmonic design over the arc prices its weakest direction at
+/// O((2π·arc)⁴) relative data mass: writing φ_i = φ₀ + εu_i with ε = 2π·arc,
+/// the Taylor expansion of (1, sin φ, cos φ) has the constant direction
+/// v = (1, s, c), the first-order direction w = (0, c, −s), and the
+/// second-order direction z = (0, −s/2, −c/2); w ⊥ v, and the one direction
+/// orthogonal to both — u₃ = (−1, s, c)/√2 — receives mass ONLY from the ε²u²
+/// term, so the Gram's eigen-ladder is λ₁ ≈ 2M₀ (v), λ₂ ≈ ε²M₂ (w),
+/// λ₃ ≈ ε⁴M₄/8 (u₃) and the natural conditioning is ≈ ε⁴M₄/(16M₀) — the arc's
+/// QUADRATIC-in-quadrature scale. The degeneracy is the DATA's own demand:
+/// the truth is narrow, and the fit that reaches it legitimately withdraws
+/// conditioning to the arc's level — the regime between the interval hazard's
+/// penalty-flat null and the transfer fixture's data-restored heal. The arc
+/// ladder [1/8 … 1/128] spans predicted natural conditioning from ~4.8e-3
+/// (the well-spread class band's neighborhood) down to ~7e-8 — seventy-fold
+/// above the screen's 1e-9 relative cutoff, i.e. the entire regime where the
+/// data supports a weak direction at levels the screen tolerates and the fit
+/// itself must price.
+fn two_atom_narrow_arc_fixture_with_centers_and_noise(
+    arc: f64,
+    center0: f64,
+    center1: f64,
+    noise: f64,
+) -> (SaeManifoldTerm, Array2<f64>, SaeManifoldRho) {
+    let n = 8usize;
+    let evaluator = Arc::new(PeriodicHarmonicEvaluator::new(3).expect("order-1 periodic basis"));
+    // Eight rows on a fixed arc: u spans [-1, 1] across the rows, so each
+    // atom's coordinates cover exactly the arc of half-width `arc` around its
+    // center (the centers differ so the two atoms' decodes are not translates
+    // of one evaluation pattern; the per-atom data Grams are per-atom).
+    let coords0 = Array2::<f64>::from_shape_fn((n, 1), |(row, _)| {
+        (center0 + arc * (-1.0 + 2.0 * row as f64 / 7.0)).rem_euclid(1.0)
+    });
+    let coords1 = Array2::<f64>::from_shape_fn((n, 1), |(row, _)| {
+        (center1 + arc * (-1.0 + 2.0 * row as f64 / 7.0)).rem_euclid(1.0)
+    });
+    let atom = |name: &str, coords: &Array2<f64>, decoder: Array2<f64>| {
+        let (phi, jet) = evaluator.evaluate(coords.view()).expect("periodic basis");
+        SaeManifoldAtom::new_with_provided_function_gram(
+            name,
+            SaeAtomBasisKind::Periodic,
+            1,
+            phi,
+            jet,
+            decoder,
+            Array2::<f64>::eye(3),
+        )
+        .expect("basis, jet, decoder and Gram shapes agree")
+        .with_basis_evaluator(evaluator.clone())
+        .with_basis_second_jet(evaluator.clone())
+    };
+    let atom0 = atom(
+        "narrow0",
+        &coords0,
+        array![[0.80, 0.10, 0.00], [0.50, 0.05, 0.00], [-0.40, -0.05, 0.00]],
+    );
+    let atom1 = atom(
+        "narrow1",
+        &coords1,
+        array![[0.70, 0.25, 0.05], [0.45, 0.15, 0.00], [-0.35, -0.10, 0.02]],
+    );
+    let logits = Array2::<f64>::from_shape_fn((n, 2), |(row, atom)| {
+        let phase = 0.9 * row as f64 + 1.3 * atom as f64;
+        0.15 * phase.sin()
+    });
+    let assignment = SaeAssignment::from_blocks_with_mode_and_manifolds(
+        logits,
+        vec![coords0, coords1],
+        vec![
+            LatentManifold::Circle { period: 1.0 },
+            LatentManifold::Circle { period: 1.0 },
+        ],
+        AssignmentMode::softmax(0.8),
+    )
+    .expect("logits, coordinate blocks and manifolds agree");
+    let term = SaeManifoldTerm::new(vec![atom0, atom1], assignment)
+        .expect("atoms and assignment describe the same rows");
+    let rho = SaeManifoldRho::new(0.4_f64.ln(), 0.5_f64.ln(), vec![array![0.0], array![0.0]]);
+    let planted = term
+        .try_fitted_for_rho(&rho)
+        .expect("the narrow fixture decodes at its own rho");
+    let target = Array2::<f64>::from_shape_fn(planted.dim(), |(row, column)| {
+        planted[[row, column]] + noise * (1.3 * row as f64 + 0.7 * column as f64).sin()
+    });
+    (term, target, rho)
+}
+
+/// #4622 follow-up — the drop classifier's FRONTIER PROBE: the
+/// weakly-data-supported null, where the restore and the withdraw compete.
+/// The 12-10 transfer probe bracketed the guard's envelope with two classes —
+/// the interval hazard (penalty-FLAT null: the withdrawal is irreversible,
+/// the guard fires) and the "healthy circle" (the walk heals, the guard is
+/// silent). The frontier between them is the NARROW-ARC TRUTH: the data
+/// itself demands the degenerate configuration, so the data-restoring force
+/// and the conditioning-withdrawing force point the SAME way.
+///
+/// MEASURED 12-11 — the frontier is not where the probe expected, and the
+/// run's finding reorganizes the class map (all pins falsifiable, all green):
+///
+/// 1. THE WALK'S OWN ATTRACTOR MAP. A (arc, centers, noise) grid over the
+///    fixture: the criterion's own cold walk (no warm start anywhere) either
+///    HOLDS a stable arc — synchronized centers at the scaffold's attractor
+///    location θ=0, arc ±1/8 and ±1/16 converge with the screen never firing
+///    (sizes [3,3], spread preserved) — or COLLAPSES: every arc centered away
+///    from that location (0.30/0.75, any arc 1/8…1/128), every split-center
+///    pair, and even the synchronized-at-0 arc at ±1/32 drive ALL latents to
+///    θ=0 (measured: both atoms' post-fit coordinates within 1.5e-7 of 0 and
+///    1), the screen fires mid-walk, both atoms reduce 3→1, and the criterion
+///    returns Ok having destroyed the truth's angular structure. The collapse
+///    is NOISE-INDEPENDENT (0.002 and 0.05 price the same collapse — the
+///    residual-coherent-curvature hypothesis this run started with is
+///    falsified) and the round-1 iterate stream whipsaws the Gram ratio
+///    across up to eight orders with rows flying O(1) turns (max row
+///    displacement 0.76–0.99) — on the STABLE cells too: the differential is
+///    not step size but whether the geometry has a basin to land in.
+/// 2. THE 12-10 CLASS CORRECTION. The transfer fixture's converged state —
+///    the class the guard's 2.85× benign margin and "natural band 3.6e-3"
+///    were calibrated on — is itself a SYNCHRONIZED ±0.12-arc around θ=0
+///    (both atoms' latents bitwise identical at convergence, total spread
+///    0.25), NOT the well-spread geometry the 12-10 artifact described. The
+///    guard's receipts stand as measurements on that attractor; the class
+///    label "healthy well-spread circle" was wrong, and the narrow-arc
+///    regime this probe set out to reach IS the guard's own calibration
+///    class — the frontier was already under the instrument.
+/// 3. THE GUARD ON THE STABLE NARROW ATTRACTOR. The control probe on the
+///    converged ±1/8-arc (center 0): a bitwise fixed point — worst_drop
+///    EXACTLY 1.0, handed == exit per atom (6.5e-4 / 2.5e-3 — the same band
+///    as the transfer's 3.6e-3, now understood as the arc-attractor band),
+///    Accepted, the live term untouched. The fixed-point invariant extends to
+///    a genuinely narrow attractor.
+/// 4. THE GUARD ON THE UNSTABLE ARC'S SEED. The same probe on the
+///    never-converging (0.30, 0.75) arc: the probe's round 1 IS the chaotic
+///    walk, the exit conditioning lands at 9.4e-9 / 3.0e-6, and the verdict
+///    is Rejected at worst_drop 1.85e5× — INSIDE AND BEYOND the interval
+///    hazard's disease band (1.17e4–6.5e4) with a completely different
+///    mechanism: not "the seed committed to a collapsed basin" but "this
+///    geometry has no basin; any entry collapses". The drop classifier
+///    cannot distinguish the two — the exit levels overlap the hazard class
+///    entirely — and it does not need to: both warrant rejection, the revert
+///    is harmless in both (measured: bitwise restoration of the seed), and
+///    the cold walk this rejection falls back to collapses identically
+///    anyway. The guard's rejection here is FUTILE-BUT-HARMLESS — the honest
+///    semantics for a walk-level instability the guard was not built to
+///    diagnose.
+///
+/// Scope: the scaffold's decoders (copied from the #2933 co-firing recipe)
+/// carry ~zero third rows, so the decode image is a line segment and the
+/// per-row latent landscape is degenerate at the decode level; the θ=0
+/// attractor location is a property of THAT scaffold, not a claim about
+/// production geometry. What transfers is the observable: the cold walk's
+/// stability is a non-trivial function of the latents' arc geometry, and a
+/// fit whose truth is arc-concentrated can be silently rank-reduced by the
+/// screen after the walk destroys the arc — with the criterion returning Ok
+/// the whole way (the only trace is the screen's own reduction, which is
+/// by-design, not flagged).
+#[test]
+fn warm_start_basin_guard_narrow_arc_frontier_4622() {
+    use crate::manifold::tests_screen_probe_1117::{
+        EXIT_ITERATION, arm_with_displacement_reference, take, take_iterates,
+    };
+    // ---------- PART 1: the walk's own attractor map ----------
+    // (label, arc, center0, center1, noise, expect_stable) — the measured
+    // stability map of the criterion's own cold walk on the arc geometry.
+    let cells: &[(&str, f64, f64, f64, f64, bool)] = &[
+        ("sync-at-0", 0.125, 0.0, 0.0, 0.05, true),
+        ("sync-at-0", 0.0625, 0.0, 0.0, 0.05, true),
+        ("sync-at-0-narrow", 0.03125, 0.0, 0.0, 0.05, false),
+        ("split-at-0", 0.125, 0.0, 0.5, 0.05, false),
+        ("sync-away", 0.125, 0.30, 0.30, 0.05, false),
+        ("split-away", 0.125, 0.30, 0.75, 0.05, false),
+        ("split-away-quiet", 0.125, 0.30, 0.75, 0.002, false),
+    ];
+    let n = 8usize;
+    let mut stable_state: Option<(SaeManifoldTerm, Array2<f64>, SaeManifoldRho)> = None;
+    for &(label, arc, center0, center1, noise, expect_stable) in cells {
+        let (mut term, target, rho) =
+            two_atom_narrow_arc_fixture_with_centers_and_noise(arc, center0, center1, noise);
+        let seed_coords: Vec<Array2<f64>> = term
+            .assignment
+            .coords
+            .iter()
+            .map(|c| c.as_matrix())
+            .collect();
+        arm_with_displacement_reference(seed_coords.clone());
+        term.penalized_quasi_laplace_criterion_with_cache(
+            target.view(),
+            &rho,
+            None,
+            60,
+            0.4,
+            1.0e-8,
+            1.0e-8,
+        )
+        .expect("the criterion prices the arc cell");
+        let obs = take();
+        let iterates = take_iterates();
+        let fired = obs.iter().filter(|o| o.fired).count();
+        let sizes: Vec<usize> = term.atoms.iter().map(|a| a.basis_size()).collect();
+        // The coordinate spread at exit: max pairwise arc distance per atom.
+        let spreads: Vec<f64> = (0..term.k_atoms())
+            .map(|atom| {
+                let c = term.assignment.coords[atom].as_matrix();
+                let mut max = 0.0_f64;
+                for i in 0..c.nrows() {
+                    for j in 0..c.nrows() {
+                        max = max.max(shortest_arc(c[[i, 0]] - c[[j, 0]]).abs());
+                    }
+                }
+                max
+            })
+            .collect();
+        // Rows fly in round 1 on BOTH stable and unstable cells (measured max
+        // row displacement 0.76-0.99 across the grid); the receipts that
+        // classify the cell are the screen's firing and the exit spread.
+        let ratio_lo = iterates
+            .iter()
+            .filter(|o| o.round == 1)
+            .map(|o| o.ratio())
+            .fold(f64::INFINITY, f64::min);
+        let ratio_hi = iterates
+            .iter()
+            .filter(|o| o.round == 1)
+            .map(|o| o.ratio())
+            .fold(0.0, f64::max);
+        let stable = sizes == vec![3usize; term.k_atoms()] && fired == 0;
+        println!(
+            "[narrow arc] {label} arc={arc:.5} centers=({center0:.2},{center1:.2}) \
+             noise={noise:.3}: sizes={sizes:?} fired={fired}x spread=({:.3},{:.3}) \
+             r1 ratio [{ratio_lo:.2e},{ratio_hi:.2e}] stable={stable}",
+            spreads[0], spreads[1]
+        );
+        assert_eq!(
+            stable, expect_stable,
+            "the stability map at {label} arc={arc:.5} centers=({center0:.2},{center1:.2}) \
+             noise={noise:.3}: measured sizes={sizes:?} fired={fired}x, expected \
+             stable={expect_stable} — the walk's own attractor map"
+        );
+        if !stable {
+            // The collapsed receipt: every REDUCED atom sits at the θ=0 point
+            // (partial cells — one atom holds, its partner collapses — are
+            // part of the map: sizes [3, 1]).
+            let mut collapsed_any = false;
+            for (atom, &spread_atom) in spreads.iter().enumerate() {
+                if sizes[atom] < 3 {
+                    collapsed_any = true;
+                    assert!(
+                        spread_atom < 1.0e-5,
+                        "the collapsed cell's reduced atom {atom} must sit at the point \
+                         (spread {spread_atom:.3e} < 1e-5) — the ALL-latents-at-zero \
+                         collapse"
+                    );
+                }
+            }
+            assert!(
+                collapsed_any,
+                "the collapsed cell must reduce at least one atom — the rank \
+                 reduction is the collapse's only production trace"
+            );
+            assert!(
+                fired > 0,
+                "the collapsed cell must have fired the screen — the rank reduction is \
+                 the collapse's only production trace"
+            );
+        }
+        if stable && label == "sync-at-0" && (arc - 0.125).abs() < 1.0e-12 {
+            stable_state = Some((term, target, rho));
+        }
+    }
+    // The noise-independence cell pair is inside the grid above; the receipt
+    // is that the (0.30, 0.75) collapse at noise 0.002 matches 0.05 — the
+    // falsification of the residual-curvature hypothesis this run began with.
+
+    // ---------- PART 2: the guard on the stable narrow attractor ----------
+    let Some((mut base, target, rho)) = stable_state else {
+        panic!("the stable sync-at-0 ±1/8 cell must have converged — PART 2's fixture");
+    };
+    let k_atoms = base.k_atoms();
+    let reference: Vec<Array2<f64>> = base
+        .assignment
+        .coords
+        .iter()
+        .map(|coords| coords.as_matrix())
+        .collect();
+    arm_with_displacement_reference(reference.clone());
+    let control_verdict = base
+        .apply_warm_start_basin_guard(
+            target.view(),
+            &rho,
+            &reference,
+            None,
+            60,
+            0.4,
+            1.0e-8,
+            1.0e-8,
+        )
+        .expect("the guard's probe round prices the stable narrow attractor");
+    let iterates = take_iterates();
+    let read = |atom: usize, iteration: usize| -> f64 {
+        iterates
+            .iter()
+            .find(|o| o.round == 1 && o.iteration == iteration && o.atom_idx == atom)
+            .map(|o| o.ratio())
+            .unwrap_or(f64::NAN)
+    };
+    println!("[narrow arc] stable-attractor control verdict: {control_verdict:?}");
+    let WarmStartSeedVerdict::Accepted { worst_drop, .. } = control_verdict else {
+        panic!(
+            "the CONTROL on the stable narrow attractor must be Accepted — the \
+             fixed-point invariant on a genuinely narrow arc; got {control_verdict:?}"
+        );
+    };
+    assert!(
+        (worst_drop - 1.0).abs() < 1.0e-12,
+        "the control's round is the fixed point: the withdrawal is exactly 1.0x \
+         (got {worst_drop:.6}) — the invariant the interval and transfer classes \
+         receipted, now on the narrow-arc attractor"
+    );
+    for atom in 0..k_atoms {
+        let handed = read(atom, 0);
+        let exit = read(atom, EXIT_ITERATION);
+        assert!(
+            handed > 0.0 && exit > 0.0,
+            "the narrow-arc atom {atom} conditions positively at rest (handed \
+             {handed:.3e}, exit {exit:.3e})"
+        );
+        assert!(
+            (handed - exit).abs() < 1.0e-15 * handed,
+            "the control's handed and exit reads agree (atom {atom}: {handed:.3e} vs \
+             {exit:.3e})"
+        );
+        // The arc-attractor band: the transfer class's 3.6e-3 "natural" is the
+        // same band, now understood as the ±0.12-arc attractor's own level.
+        assert!(
+            exit < 1.0e-2,
+            "the narrow attractor's natural conditioning {exit:.3e} sits in the \
+             arc-attractor band (measured 6.5e-4 / 2.5e-3; the transfer class's \
+             3.6e-3 is the same band)"
+        );
+    }
+    // The guard never widens: the control's Accept leaves the live term
+    // byte-for-byte untouched (the clone contract).
+    for atom in 0..k_atoms {
+        let now = base.assignment.coords[atom].as_matrix();
+        for row in 0..n {
+            assert_eq!(
+                now[[row, 0]].to_bits(),
+                reference[atom][[row, 0]].to_bits(),
+                "the control's ACCEPT path must not touch the live term (atom {atom}, \
+                 row {row})"
+            );
+        }
+    }
+
+    // ---------- PART 3: the guard on the unstable arc's seed ----------
+    let (mut unstable, unstable_target, unstable_rho) =
+        two_atom_narrow_arc_fixture_with_centers_and_noise(0.125, 0.30, 0.75, 0.05);
+    let unstable_reference: Vec<Array2<f64>> = unstable
+        .assignment
+        .coords
+        .iter()
+        .map(|coords| coords.as_matrix())
+        .collect();
+    arm_with_displacement_reference(unstable_reference.clone());
+    let unstable_verdict = unstable
+        .apply_warm_start_basin_guard(
+            unstable_target.view(),
+            &unstable_rho,
+            &unstable_reference,
+            None,
+            60,
+            0.4,
+            1.0e-8,
+            1.0e-8,
+        )
+        .expect("the guard's probe round prices the unstable arc's seed");
+    let unstable_iterates = take_iterates();
+    println!("[narrow arc] unstable-seed guard verdict: {unstable_verdict:?}");
+    let WarmStartSeedVerdict::Rejected {
+        worst_drop,
+        min_exit_ratio,
+    } = unstable_verdict
+    else {
+        panic!(
+            "the guard on the unstable arc's seed must REJECT — the probe's round 1 \
+             is the collapsing walk (measured worst_drop 1.85e5x); got \
+             {unstable_verdict:?}"
+        );
+    };
+    assert!(
+        worst_drop > SAE_MANIFOLD_WARM_START_BASIN_GUARD_DROP_FACTOR,
+        "the unstable seed's withdrawal {worst_drop:.2}x must exceed the drop factor — \
+         measured 1.85e5x, INSIDE AND BEYOND the interval hazard's disease band \
+         (1.17e4-6.5e4) with a different mechanism: no basin exists, any entry \
+         collapses"
+    );
+    assert!(
+        min_exit_ratio < 1.0e-6,
+        "the unstable seed's min exit conditioning {min_exit_ratio:.3e} lands in the \
+         hazard class's exit band (measured 1.9e-8) — the drop classifier cannot \
+         distinguish basin commitment from walk instability by the exit level alone"
+    );
+    for atom in 0..unstable.k_atoms() {
+        let now = unstable.assignment.coords[atom].as_matrix();
+        for row in 0..n {
+            assert_eq!(
+                now[[row, 0]].to_bits(),
+                unstable_reference[atom][[row, 0]].to_bits(),
+                "Reject restores the seed bitwise (atom {atom}, row {row}) — the \
+                 revert contract; futile here (the cold walk collapses identically) \
+                 but harmless"
+            );
+        }
+    }
+    let unstable_handed = (0..unstable.k_atoms())
+        .map(|atom| {
+            unstable_iterates
+                .iter()
+                .find(|o| o.round == 1 && o.iteration == 0 && o.atom_idx == atom)
+                .map(|o| o.ratio())
+                .unwrap_or(f64::NAN)
+        })
+        .collect::<Vec<f64>>();
+    println!(
+        "[narrow arc] unstable-seed handed {unstable_handed:?} -> worst drop \
+         {worst_drop:.2}x, min exit {min_exit_ratio:.3e} (hazard band 1.17e4-6.5e4x)"
+    );
+}
