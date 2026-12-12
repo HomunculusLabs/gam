@@ -6314,8 +6314,21 @@ fn warm_start_basin_guard_narrow_arc_frontier_4622() {
                 .unwrap_or(f64::NAN)
         })
         .collect::<Vec<f64>>();
+    let unstable_exit = (0..unstable.k_atoms())
+        .map(|atom| {
+            unstable_iterates
+                .iter()
+                .find(|o| o.round == 1 && o.iteration == EXIT_ITERATION && o.atom_idx == atom)
+                .map(|o| o.ratio())
+                .unwrap_or(f64::NAN)
+        })
+        .collect::<Vec<f64>>();
     println!(
         "[narrow arc] unstable-seed handed {unstable_handed:?} -> worst drop \
          {worst_drop:.2}x, min exit {min_exit_ratio:.3e} (hazard band 1.17e4-6.5e4x)"
+    );
+    println!(
+        "[narrow arc] unstable-seed per-atom exits {unstable_exit:?} — the \
+         chaotic walk's exit conditioning per atom (the docstring's receipts)"
     );
 }
